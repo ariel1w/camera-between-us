@@ -1,7 +1,7 @@
 // The sixteen scenes. Each scene is a list of "states": functions that place
 // particle i (position, colour, size) into the scratch array O. Cues tie state
 // changes to specific lines of the text, so the picture follows the words.
-import * as SH from './shapes.js?v=36';
+import * as SH from './shapes.js?v=37';
 
 export const O = new Float32Array(7); // x y z r g b size
 const TAU = Math.PI * 2;
@@ -524,8 +524,13 @@ export function skyAnchor(c, k, sep, out) {
 
 // ---------- 6. The Camera Looks into Cosmic Time
 const GAL = 72;
-function deepField(i, c, ir, flyBy = 1) {
+// Roman: the same points open into a much wider field. Two thirds of each galaxy drift out to become galaxies of
+// their own (wide 0..1); while Lumen speaks of change through time, a few of them slowly flare and fade (change 0..1)
+export const romanWide = q => sst(0, 1.3, q.roman) * (1 - sst(0, 1.6, q.after));
+export const infrared = q => Math.min(1, sst(0, 2, q.wise)) * (1 - 0.45 * Math.max(romanWide(q), sst(0, 1, q.both)));
+function deepField(i, c, ir, flyBy = 1, wide = 0, change = 0) {
   const g = i % GAL, hidden = R4[i] < 0.16;
+  const part = Math.floor(i / GAL) % 3, g2 = g + part * GAL;
   const gx = (fract(Math.sin(g * 12.9898) * 43758.5) - 0.5) * 36 * c.sx;
   const gy = (fract(Math.sin(g * 78.233) * 12345.6) - 0.5) * 21;
   const gz = -130 + fract(fract(Math.sin(g * 39.425) * 24634.6) + c.f * 0.012 * flyBy) * 142;
@@ -543,8 +548,13 @@ function deepField(i, c, ir, flyBy = 1) {
     const a = arm + Math.log(rad + 0.2) * 2.6 + G1[i] * 0.17 + c.f * 0.035;
     x = Math.cos(a) * rad; z = Math.sin(a) * rad; y = G2[i] * 0.06 * size;
   } else { x = G1[i] * size * 0.4; y = G2[i] * size * 0.28; z = G3[i] * size * 0.3; }
-  O[0] = x; O[1] = y; O[2] = z; rotX(kind * 6); rotY(g);
+  const small = 1 - wide * 0.52;
+  O[0] = x * small; O[1] = y * small; O[2] = z * small; rotX(kind * 6 + wide * part * 0.7); rotY(g);
   O[0] += gx; O[1] += gy; O[2] += gz;
+  if (wide > 0) {
+    O[0] += (fract(Math.sin(g2 * 4.898) * 23421.6) - 0.5) * (part ? 46 : 8) * c.sx * wide;
+    O[1] += (fract(Math.sin(g2 * 9.233) * 15731.7) - 0.5) * (part ? 27 : 5) * wide;
+  }
   const near = sst(-130, 0, O[2]);
   const core = Math.exp(-R1[i] * 16), beat = (c.bass || 0) * 0.045;
   O[0] += x * beat; O[1] += y * beat;
@@ -552,16 +562,17 @@ function deepField(i, c, ir, flyBy = 1) {
   let r, gg, b;
   if (kind < 0.65) { r = 0.6; gg = 0.7; b = 1; } else { r = 1; gg = 0.85; b = 0.55; }
   r = mix(r, 1, ir); gg = mix(gg, 0.45, ir); b = mix(b, 0.2, ir);
-  const lum = 0.48 + near * 0.65 + core * 0.7 + sparkle * 0.6;
+  const flare = change > 0 && g2 % 11 === 3 ? change * Math.pow(Math.max(0, Math.sin(c.f * 0.55 + g2 * 1.7)), 6) : 0;
+  const lum = 0.48 + near * 0.65 + core * 0.7 + sparkle * 0.6 + wide * (0.45 + near * 0.35) + flare * 1.8;
   O[3] = mix(r, 1.15, core) * lum; O[4] = mix(gg, 0.88, core) * lum; O[5] = mix(b, 0.58, core) * lum;
-  O[6] = 0.65 + near * 0.85 + core * 0.4 + sparkle * 0.4;
+  O[6] = 0.65 + near * 0.85 + core * 0.4 + sparkle * 0.4 + wide * 0.3 + flare * 0.9;
 }
 SCENES.push({
-  cues: { wise: 'The Wide-field Infrared Survey Explorer', both: 'The universe has not altered itself' },
+  cues: { wise: 'The Wide-field Infrared Survey Explorer', roman: 'And now there is the Nancy Grace Roman', change: 'And by repeatedly observing', after: 'That development is central', both: 'The universe has not altered itself' },
   seq: [[null, 0]],
   mood: 6,
   wave: true,
-  states: [(i, c) => deepField(i, c, Math.min(1, sst(0, 2, c.q.wise)) * (1 - 0.45 * sst(0, 1, c.q.both)))],
+  states: [(i, c) => deepField(i, c, infrared(c.q), 1, romanWide(c.q), romanWide(c.q) * sst(0, 0.4, c.q.change))],
 });
 
 // ---------- 7. Recorded, Edited, Acted and Generated Reality

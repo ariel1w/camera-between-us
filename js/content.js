@@ -680,7 +680,7 @@ export const SECTIONS=[
 },
 {
 "s": "H",
-"t": "Hubble and WISE"
+"t": "Hubble, WISE, and Roman"
 },
 {
 "s": "N",
@@ -705,6 +705,22 @@ export const SECTIONS=[
 {
 "s": "L",
 "t": "WISE repeatedly mapped the sky in infrared light. Its observations produced a catalogue containing hundreds of millions of objects and contributed to discoveries involving brown dwarfs, luminous galaxies, asteroids and previously hidden black holes."
+},
+{
+"s": "N",
+"t": "And now there is the Nancy Grace Roman Space Telescope. What does this new instrument add to our exploration of time?"
+},
+{
+"s": "L",
+"t": "The Roman Telescope will extend our vision in remarkable ways."
+},
+{
+"s": "L",
+"t": "It will reveal vast regions of the Universe in extraordinary detail, allowing us to explore different periods of cosmic history separated by billions of years."
+},
+{
+"s": "L",
+"t": "And by repeatedly observing the same regions, it will help us recognise changes unfolding in the Universe through time."
 },
 {
 "s": "L",

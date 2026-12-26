@@ -3,11 +3,11 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { SECTIONS } from './content.js?v=36';
-import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix } from './scenes.js?v=36';
-import { Score } from './audio.js?v=36';
-import { Presence } from './presences.js?v=36';
-import { VO_GAIN } from './vogain.js?v=36';
+import { SECTIONS } from './content.js?v=37';
+import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix, romanWide, infrared } from './scenes.js?v=37';
+import { Score } from './audio.js?v=37';
+import { Presence } from './presences.js?v=37';
+import { VO_GAIN } from './vogain.js?v=37';
 
 const $ = s => document.querySelector(s);
 const MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth < 600;
@@ -173,7 +173,7 @@ const SKY_LEVEL = [0.55, 0.5, 0.55, 0.55, 0.5, 0.75, 0.65, 0.5, 0.45, 0.5, 0.55,
 const skyLoader = new THREE.TextureLoader();
 const skies = SKY_FILES.map((name, k) => {
   const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-  skyLoader.load('img/bg-' + name + '.jpg?v=36', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
+  skyLoader.load('img/bg-' + name + '.jpg?v=37', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(680, 383), mat);
   mesh.position.z = -175; mesh.renderOrder = -10; mesh.visible = false; mesh.frustumCulled = false;
   scene.add(mesh);
@@ -494,7 +494,7 @@ function voLine(k) {
   // the mix makes room a quarter second before the first word
   voSoonT = setTimeout(() => score.voiceSoon(), Math.max(0, wait - 250));
   voT = setTimeout(() => {
-    voSlot = k; vo.src = 'audio/vo/' + dir + '/' + sl.sec + '-' + sl.li + '.mp3?v=36';
+    voSlot = k; vo.src = 'audio/vo/' + dir + '/' + sl.sec + '-' + sl.li + '.mp3?v=37';
     vo.playbackRate = voRate();
     voFadeIn(dir + '/' + sl.sec + '-' + sl.li);
     // the first line is carried by the music that led into it; later lines ask it to step back a little
@@ -851,10 +851,10 @@ function frame(now) {
     });
   }
   // wavelength gauge
-  const ir = si === 6 ? Math.min(1, sst(0, 2, q.wise)) * (1 - 0.45 * sst(0, 1, q.both)) : 0;
+  const ir = si === 6 ? infrared(q) : 0, roman = si === 6 && romanWide(q) > 0.5;
   $('#wave').classList.toggle('on', si === 6 && lp > 0);
   $('#wave .knob').style.left = (8 + ir * 84) + '%';
-  $('#wave .val').textContent = ir < 0.5 ? 'VISIBLE · 0.55 µm' : 'INFRARED · 3.4 to 22 µm';
+  $('#wave .val').textContent = roman ? 'NEAR IR · 0.5 to 2.3 µm' : ir < 0.5 ? 'VISIBLE · 0.55 µm' : 'INFRARED · 3.4 to 22 µm';
 
   // where is the light on screen? (for placing the words in the dark)
   if ((frameNo++ & 1) === 0) updateDensity();

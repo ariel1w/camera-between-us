@@ -3,11 +3,11 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { SECTIONS } from './content.js?v=41';
-import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix, romanWide, infrared } from './scenes.js?v=41';
-import { Score, PLAIN, PLAIN_VOICE } from './audio.js?v=41';
-import { Presence } from './presences.js?v=41';
-import { VO_GAIN } from './vogain.js?v=41';
+import { SECTIONS } from './content.js?v=42';
+import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix, romanWide, infrared } from './scenes.js?v=42';
+import { Score, PLAIN, PLAIN_VOICE } from './audio.js?v=42';
+import { Presence } from './presences.js?v=42';
+import { VO_GAIN } from './vogain.js?v=42';
 
 const $ = s => document.querySelector(s);
 const MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth < 600;
@@ -173,7 +173,7 @@ const SKY_LEVEL = [0.55, 0.5, 0.55, 0.55, 0.5, 0.75, 0.65, 0.5, 0.45, 0.5, 0.55,
 const skyLoader = new THREE.TextureLoader();
 const skies = SKY_FILES.map((name, k) => {
   const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-  skyLoader.load('img/bg-' + name + '.jpg?v=41', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
+  skyLoader.load('img/bg-' + name + '.jpg?v=42', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(680, 383), mat);
   mesh.position.z = -175; mesh.renderOrder = -10; mesh.visible = false; mesh.frustumCulled = false;
   scene.add(mesh);
@@ -263,7 +263,7 @@ const QUALITY = [
   { pr: 1.5, bloom: 2, draw: 1 }, { pr: 1.25, bloom: 2, draw: 1 }, { pr: 1, bloom: 2.5, draw: 1 },
   { pr: 0.85, bloom: 3, draw: 0.85 }, { pr: 0.7, bloom: 3.5, draw: 0.7 }, { pr: 0.6, bloom: 4, draw: 0.55 },
 ];
-let qLevel = MOBILE ? 3 : Math.min(DPR, 1.5) >= 1.5 ? 1 : 2, fpsAcc = 0, fpsN = 0, fpsT = 0;
+let qLevel = MOBILE ? 3 : Math.min(DPR, 1.5) >= 1.5 ? 1 : 2, fpsAcc = 0, fpsN = 0, fpsT = 0, qBest = 0;  // qBest: a level this computer could not keep up with is not tried again, since every change is a hitch
 function applyQuality() {
   const Q = QUALITY[qLevel];
   renderer.setPixelRatio(Math.min(Q.pr, DPR));
@@ -277,8 +277,8 @@ function watchFps(dt) {
   fpsAcc += dt; fpsN++; fpsT += dt;
   if (fpsT < 2.5) return;
   const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; fpsT = 0;
-  if (fps < 40 && qLevel < QUALITY.length - 1) { qLevel++; applyQuality(); }
-  else if (fps > 52 && qLevel > 0 && Math.min(QUALITY[qLevel - 1].pr, DPR) > Math.min(QUALITY[qLevel].pr, DPR) - 0.01) { qLevel--; applyQuality(); }
+  if (fps < 40 && qLevel < QUALITY.length - 1) { qLevel++; qBest = qLevel; applyQuality(); }
+  else if (fps > 52 && qLevel > qBest && Math.min(QUALITY[qLevel - 1].pr, DPR) > Math.min(QUALITY[qLevel].pr, DPR) - 0.01) { qLevel--; applyQuality(); }
 }
 
 function resize() {
@@ -514,7 +514,7 @@ function voFadeIn(clip) {
 }
 const voRate = () => Math.max(1, SPEEDS[speedIdx]);
 // the next few voice lines are fetched before they are needed, so no line waits for the connection
-const voSrc = sl => 'audio/vo/' + (sl.line.s === 'N' ? 'N' : 'L') + '/' + sl.sec + '-' + sl.li + '.mp3?v=41';
+const voSrc = sl => 'audio/vo/' + (sl.line.s === 'N' ? 'N' : 'L') + '/' + sl.sec + '-' + sl.li + '.mp3?v=42';
 const voAhead = new Map();  // address -> blob address, or null while it is on its way
 function voPrefetch(k, n = 5) {
   if (voMode === 'off' || !PLAIN_VOICE) return;
@@ -539,7 +539,7 @@ function voLine(k) {
   // a short wait, so racing through lines does not stutter out a syllable of each
   const lead = Math.max(0, voFirst - performance.now()), carried = lead > 0;
   // a sound that lands on this line strikes first, and the voice follows just after it, in the clear
-  const wait = Math.max(lead, auto ? 60 : 280) + (EVENT_SLOTS.has(k) ? 450 : 0);
+  const wait = Math.max(lead, auto ? 60 : 280) + (EVENT_SLOTS.has(k) ? 450 + (PLAIN_VOICE && score.ctx ? Math.min(300, (score.ctx.outputLatency || 0) * 1000) : 0) : 0);  // the live effects reach the ear a little later than the plain voice
   // the mix makes room a quarter second before the first word
   voSoonT = setTimeout(() => score.voiceSoon(), Math.max(0, wait - 250));
   voT = setTimeout(() => {

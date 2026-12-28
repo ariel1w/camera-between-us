@@ -107,6 +107,11 @@ const VOICE_REF = -21, RIDE_MARGIN = 15;
 // Everything is also louder there, for a phone's small speaker. (?plain in the address tries it on a computer.)
 // iPhones keep the live engine, since they do not let a page set the volume of plain audio.
 export const PLAIN = /Android/i.test(navigator.userAgent) || /[?&]plain\b/.test(location.search);
+// COMPUTERS AND IPHONES. The music's hall and echoes are baked in for them too: computed live, the two halls took about half
+// a processor core without a pause, and a laptop that fell behind for a moment crackled. The music still runs through the
+// live engine there (tint, pocket, rider, pulse), and the voices play as plain audio wherever a page may set their volume.
+const probe = new Audio(); probe.volume = 0.5;
+export const PLAIN_VOICE = PLAIN || Math.abs(probe.volume - 0.5) < 0.01;
 const LOUD = PLAIN ? 1.7 : 1;
 const BAKED = {"cosmic":3.988,"deep":3.948,"soar":4.122,"celesta":6.192,"pianoB":3.075,"space":3.631,"strings":3.264,"finale":3.049};
 // stands in for a gain node on a plain audio element: glides its volume toward a target
@@ -134,7 +139,7 @@ export class Score {
   init() { return this._init || (this._init = this._doInit()); }
 
   async _doInit() {
-    const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)(PLAIN ? { latencyHint: 'playback' } : undefined);
+    const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' }) /* a longer buffer: steadier sound */;
     // an iPhone on silent mutes a page's live audio unless the page says it is there to be listened to
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
     if (ctx.state !== 'running') ctx.resume().catch(() => {});
@@ -163,7 +168,7 @@ export class Score {
     this.vIn = ctx.createGain(); this.vIn.connect(ctx.destination); this.vMeter = meter(this.vIn);
     this.ride = 0;
     this.bus = ctx.createGain(); this.bus.gain.value = 0.42; this.bus.connect(this.mfilt);
-    this.verb = ctx.createConvolver(); this.verb.buffer = PLAIN ? makeIR(ctx, 1.6, 2.6) : makeIR(ctx);
+    this.verb = ctx.createConvolver(); this.verb.buffer = PLAIN ? makeIR(ctx, 1.6, 2.6) : makeIR(ctx, 3.4, 1.9); // the hall for the effects and bells
     this.verbIn = ctx.createGain(); this.verbIn.gain.value = 1; this.verbIn.connect(this.verb);
     const vOut = ctx.createGain(); vOut.gain.value = 0.26; this.verb.connect(vOut); vOut.connect(this.mfilt);
 
@@ -201,34 +206,18 @@ export class Score {
     this.gust = 0; this.gustT = 0; this.nextBird = 3; this.nextCricket = 0;
     // the recorded score
     // the music sits UNDER the sound of the world: effects lead, music carries
-    this.musicLevel = 0.42;
+    this.musicLevel = 1; // the files carry their own level (BAKED)
     this.music = ctx.createGain(); this.music.gain.value = this.musicLevel;
     // the voice of the moment colours the music: Neil warm and close, Lumen glassy and high
     this.toneLo = ctx.createBiquadFilter(); this.toneLo.type = 'lowshelf'; this.toneLo.frequency.value = 250;
     this.toneHi = ctx.createBiquadFilter(); this.toneHi.type = 'highshelf'; this.toneHi.frequency.value = 3500;
-    this.music.connect(this.toneLo); this.toneLo.connect(this.toneHi); this.toneHi.connect(this.bus);
-    const mv = ctx.createGain(); mv.gain.value = 0.18; this.music.connect(mv); mv.connect(this.verbIn);
-    // SPACE: the recorded music floats in a huge dark hall, with echoes drifting left and right
-    this.cosmos = ctx.createConvolver(); if (!PLAIN) this.cosmos.buffer = makeIR(ctx, 9, 2.2);
-    const pre = ctx.createDelay(1); pre.delayTime.value = 0.09;
-    const cHi = ctx.createBiquadFilter(); cHi.type = 'highpass'; cHi.frequency.value = 280;
-    this.spaceSend = ctx.createGain(); this.spaceSend.gain.value = 0.35;
-    this.music.connect(this.spaceSend); this.spaceSend.connect(cHi); cHi.connect(pre); pre.connect(this.cosmos);
-    const cOut = ctx.createGain(); cOut.gain.value = 0.5; this.cosmos.connect(cOut); cOut.connect(this.mfilt);
-    // ping-pong echoes, darker on each bounce, slowly wavering like light through water
-    const dl = ctx.createDelay(2), dr = ctx.createDelay(2); dl.delayTime.value = 0.43; dr.delayTime.value = 0.65;
-    const fb = ctx.createGain(); fb.gain.value = 0.42;
-    const dF = ctx.createBiquadFilter(); dF.type = 'lowpass'; dF.frequency.value = 3200;
-    const mL = ctx.createChannelMerger(2), eIn = ctx.createGain(); eIn.gain.value = 0.14;
-    const lfo = ctx.createOscillator(), lfoG = ctx.createGain(); lfo.frequency.value = 0.11; lfoG.gain.value = 0.004; lfo.connect(lfoG); lfoG.connect(dl.delayTime); lfoG.connect(dr.delayTime); lfo.start();
-    this.music.connect(eIn); eIn.connect(dl); dl.connect(dF); dF.connect(dr); dr.connect(fb); fb.connect(dl);
-    dl.connect(mL, 0, 0); dr.connect(mL, 0, 1);
-    const eOut = ctx.createGain(); eOut.gain.value = 0.55; mL.connect(eOut); eOut.connect(this.mfilt); eOut.connect(this.cosmos);
+    this.music.connect(this.toneLo); this.toneLo.connect(this.toneHi); this.mfiltM = ctx.createBiquadFilter(); this.mfiltM.type = 'lowpass'; this.mfiltM.frequency.value = 18000; this.toneHi.connect(this.mfiltM); this.mfiltM.connect(this.pocket[0]);
+    // its hall and its ping-pong echoes are in the files: tools/bake_space.mjs
     this.an = ctx.createAnalyser(); this.an.fftSize = 1024; this.an.smoothingTimeConstant = 0.5; this.music.connect(this.an);
     this.fbuf = new Uint8Array(this.an.frequencyBinCount); this.avgB = 0; this.avgT = 0;
     this.cues = {};
     for (const [k, f] of Object.entries(CUE_FILES)) {
-      const el = new Audio('audio/' + (PLAIN ? f.replace('c-', 'm-') : f) + '.mp3?v=38');
+      const el = new Audio('audio/' + f.replace('c-', 'm-') + '.mp3?v=39');
       el.preload = 'auto'; el.loop = false; el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false;
       el.crossOrigin = 'anonymous';
       let g;
@@ -239,7 +228,7 @@ export class Score {
       el.muted = true; el.play().then(() => { el.muted = false; if (this.cue !== k || !this.running || this.muted) el.pause(); }).catch(() => { el.muted = false; });
     }
     this.cue = null;
-    fetch('audio/hits.mp3?v=38').then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => { this.buf.hits = buf; this.buf.hitsR = reversed(ctx, buf); }).catch(() => {});
+    fetch('audio/hits.mp3?v=39').then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => { this.buf.hits = buf; this.buf.hitsR = reversed(ctx, buf); }).catch(() => {});
 
     try { await this.renderOneShots(); } catch (e) { console.warn('effects unavailable', e); } // the music and the voices go on without them
     this.out.gain.setTargetAtTime(this.muted ? 0 : 0.9 * LOUD, ctx.currentTime, 0.8);
@@ -678,7 +667,7 @@ export class Score {
       if (st.freeze) rate = 0.9;
       for (const [k, c] of Object.entries(this.cues)) {
         const on = k === this.cue && live;
-        const target = on ? CUE_GAIN[k] * (rev ? 0.45 : 1) * (st.freeze ? 0.5 : 1) * (st.credits && k === 'finale' ? 0.55 : 1) : 0;
+        const target = on ? CUE_GAIN[k] * (PLAIN ? 1 : 1 / (0.9 * BAKED[k] * CUE_GAIN[k])) * (rev ? 0.45 : 1) * (st.freeze ? 0.5 : 1) * (st.credits && k === 'finale' ? 0.55 : 1) : 0;
         c.g.gain.setTargetAtTime(target, now, on ? 0.6 : 1.1);
         if (PLAIN) c.g.glide(dt, this.duckNow * (this.vOn ? 0.7 : 1));
         if (on) {
@@ -692,8 +681,8 @@ export class Score {
       }
       // Neil warm and close, Lumen glassy and high (only shapes the music while it plays)
       const L = this.who === 'L';
-      this.toneLo.gain.setTargetAtTime(L ? -5 : 2, now, 1.2);
-      this.toneHi.gain.setTargetAtTime(L ? 3 : -6, now, 1.2);
+      this.toneLo.gain.setTargetAtTime(L ? -4 : 1.5, now, 1.2);
+      this.toneHi.gain.setTargetAtTime(L ? 4 : -3, now, 1.2);
       // the music's own pulse drives the picture: bass and treble onsets
       this.an.getByteFrequencyData(this.fbuf);
       let lo = 0, hi = 0;
@@ -704,7 +693,7 @@ export class Score {
       if (hi > this.avgT * 1.25 + 0.02) this.visualEvents.push({ at: now, gain: Math.min(0.5, (hi - this.avgT) * 3), bass: false });
       this.avgB += (lo - this.avgB) * Math.min(1, dt * 2); this.avgT += (hi - this.avgT) * Math.min(1, dt * 2);
     }
-    this.mfilt.frequency.setTargetAtTime(st.freeze ? 1000 : 18000, now, st.freeze ? 0.3 : 0.08);
+    for (const f of [this.mfilt, this.mfiltM]) f.frequency.setTargetAtTime(st.freeze ? 1000 : 18000, now, st.freeze ? 0.3 : 0.08);
 
     this.rideUnder(dt);
     const B = this.beds, set = (b, x, tc = 0.4) => b.g.gain.setTargetAtTime(x, now, tc);

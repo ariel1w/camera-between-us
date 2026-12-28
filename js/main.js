@@ -3,11 +3,11 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { SECTIONS } from './content.js?v=38';
-import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix, romanWide, infrared } from './scenes.js?v=38';
-import { Score, PLAIN } from './audio.js?v=38';
-import { Presence } from './presences.js?v=38';
-import { VO_GAIN } from './vogain.js?v=38';
+import { SECTIONS } from './content.js?v=39';
+import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix, romanWide, infrared } from './scenes.js?v=39';
+import { Score, PLAIN, PLAIN_VOICE } from './audio.js?v=39';
+import { Presence } from './presences.js?v=39';
+import { VO_GAIN } from './vogain.js?v=39';
 
 const $ = s => document.querySelector(s);
 const MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth < 600;
@@ -173,7 +173,7 @@ const SKY_LEVEL = [0.55, 0.5, 0.55, 0.55, 0.5, 0.75, 0.65, 0.5, 0.45, 0.5, 0.55,
 const skyLoader = new THREE.TextureLoader();
 const skies = SKY_FILES.map((name, k) => {
   const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-  skyLoader.load('img/bg-' + name + '.jpg?v=38', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
+  skyLoader.load('img/bg-' + name + '.jpg?v=39', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(680, 383), mat);
   mesh.position.z = -175; mesh.renderOrder = -10; mesh.visible = false; mesh.frustumCulled = false;
   scene.add(mesh);
@@ -474,7 +474,7 @@ const VO_LEVEL = PLAIN ? 0.85 : 0.5;  // a phone's speaker is small
 vo.volume = VO_LEVEL;
 let voFadeT = 0;
 function voFadeIn(clip) {
-  if (PLAIN) {  // phones: the voice plays as plain audio and its own volume does the fade
+  if (PLAIN_VOICE) {  // the voice plays as plain audio and its own volume does the fade
     score.voiceBed(true);
     const to = Math.min(1, VO_LEVEL * Math.pow(10, (VO_GAIN[clip] || 0) / 20)), t0 = performance.now();
     clearInterval(voFadeT); vo.volume = 0;
@@ -502,7 +502,7 @@ function voLine(k) {
   // the mix makes room a quarter second before the first word
   voSoonT = setTimeout(() => score.voiceSoon(), Math.max(0, wait - 250));
   voT = setTimeout(() => {
-    voSlot = k; vo.src = 'audio/vo/' + dir + '/' + sl.sec + '-' + sl.li + '.mp3?v=38';
+    voSlot = k; vo.src = 'audio/vo/' + dir + '/' + sl.sec + '-' + sl.li + '.mp3?v=39';
     vo.playbackRate = voRate();
     voFadeIn(dir + '/' + sl.sec + '-' + sl.li);
     // the first line is carried by the music that led into it; later lines ask it to step back a little

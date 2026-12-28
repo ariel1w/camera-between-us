@@ -217,7 +217,7 @@ export class Score {
     this.fbuf = new Uint8Array(this.an.frequencyBinCount); this.avgB = 0; this.avgT = 0;
     this.cues = {};
     for (const [k, f] of Object.entries(CUE_FILES)) {
-      const el = new Audio('audio/' + f.replace('c-', 'm-') + '.mp3?v=40');
+      const el = new Audio('audio/' + f.replace('c-', 'm-') + '.mp3?v=41');
       el.preload = k === CUE_OF[0] ? 'auto' : 'metadata'; el.loop = false; el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false;
       el.crossOrigin = 'anonymous';
       let g;
@@ -229,7 +229,7 @@ export class Score {
       if (!PLAIN_VOICE) el.muted = true, el.play().then(() => { el.muted = false; if (this.cue !== k || !this.running || this.muted) el.pause(); }).catch(() => { el.muted = false; });
     }
     this.cue = null;
-    fetch('audio/hits.mp3?v=40').then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => { this.buf.hits = buf; this.buf.hitsR = reversed(ctx, buf); }).catch(() => {});
+    fetch('audio/hits.mp3?v=41').then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => { this.buf.hits = buf; this.buf.hitsR = reversed(ctx, buf); }).catch(() => {});
 
     try { await this.renderOneShots(); } catch (e) { console.warn('effects unavailable', e); } // the music and the voices go on without them
     this.out.gain.setTargetAtTime(this.muted ? 0 : 0.9 * LOUD, ctx.currentTime, 0.8);

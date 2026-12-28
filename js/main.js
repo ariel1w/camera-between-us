@@ -3,11 +3,11 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { SECTIONS } from './content.js?v=40';
-import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix, romanWide, infrared } from './scenes.js?v=40';
-import { Score, PLAIN, PLAIN_VOICE } from './audio.js?v=40';
-import { Presence } from './presences.js?v=40';
-import { VO_GAIN } from './vogain.js?v=40';
+import { SECTIONS } from './content.js?v=41';
+import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix, romanWide, infrared } from './scenes.js?v=41';
+import { Score, PLAIN, PLAIN_VOICE } from './audio.js?v=41';
+import { Presence } from './presences.js?v=41';
+import { VO_GAIN } from './vogain.js?v=41';
 
 const $ = s => document.querySelector(s);
 const MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth < 600;
@@ -173,7 +173,7 @@ const SKY_LEVEL = [0.55, 0.5, 0.55, 0.55, 0.5, 0.75, 0.65, 0.5, 0.45, 0.5, 0.55,
 const skyLoader = new THREE.TextureLoader();
 const skies = SKY_FILES.map((name, k) => {
   const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-  skyLoader.load('img/bg-' + name + '.jpg?v=40', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
+  skyLoader.load('img/bg-' + name + '.jpg?v=41', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(680, 383), mat);
   mesh.position.z = -175; mesh.renderOrder = -10; mesh.visible = false; mesh.frustumCulled = false;
   scene.add(mesh);
@@ -392,20 +392,43 @@ let bassPulse = 0, treblePulse = 0, sceneTime = 0;
 const tmpV = new THREE.Vector3();
 
 addEventListener('pointermove', e => { mouseX = e.clientX / innerWidth - 0.5; mouseY = e.clientY / innerHeight - 0.5; });
-['wheel', 'touchstart'].forEach(ev => addEventListener(ev, e => { if (e.target.closest && e.target.closest('#deck')) return; if (flying) flying = null; if (auto) setAuto(false); $('#hint').classList.add('gone'); }, { passive: true }));
+// scrolling or swiping takes over from Play, but only when it is meant: a hand resting on a touchpad, a tap, the last
+// glide of a touchpad after pressing Play, or a pinch must not stop it
+const takeOver = () => { if (flying) flying = null; if (auto) setAuto(false); $('#hint').classList.add('gone'); };
+const onDeck = e => e.target.closest && e.target.closest('#deck');
+let wheelSum = 0, wheelAt = 0, playAt = 0, touchY = null;
+addEventListener('wheel', e => {
+  if (onDeck(e)) return;
+  if (!auto) { takeOver(); return; }
+  const now = performance.now();
+  if (e.ctrlKey || now - playAt < 900) return;
+  if (now - wheelAt > 350) wheelSum = 0;
+  wheelAt = now; wheelSum += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+  if (Math.abs(wheelSum) >= 80) { wheelSum = 0; takeOver(); }
+}, { passive: true });
+addEventListener('touchstart', e => { touchY = onDeck(e) || e.touches.length > 1 ? null : e.touches[0].clientY; if (touchY !== null && !auto) takeOver(); }, { passive: true });
+addEventListener('touchmove', e => { if (auto && touchY !== null && Math.abs(e.touches[0].clientY - touchY) > 24) takeOver(); }, { passive: true });
 addEventListener('pointermove', () => { lastMove = performance.now(); });
 addEventListener('keydown', e => {
   if (!started) return;
-  if (e.code === 'Space') { e.preventDefault(); setAuto(!auto); return; }
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) playPause(); return; }
   if (e.code === 'ArrowRight') { e.preventDefault(); step(1); return; }
   if (e.code === 'ArrowLeft') { e.preventDefault(); step(-1); return; }
   if (e.key === '+' || e.key === '=') { setSpeed(speedIdx + 1); return; }
   if (e.key === '-' || e.key === '_') { setSpeed(speedIdx - 1); return; }
-  if (e.key === 'f' || e.key === 'F') return;
-  if (flying) flying = null; if (auto) setAuto(false); $('#hint').classList.add('gone');
+  // only the keys that move the page take over from Play; the volume keys, Shift and the rest leave it alone
+  if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) takeOver();
 });
+// the Play button and the space bar: the voice pauses with the flight and goes on from the same word
+let voHeld = -1;
+function playPause() {
+  const on = !auto;
+  setAuto(on);
+  if (!on) { if (voSlot >= 0 && !vo.paused) { voHeld = voSlot; vo.pause(); } }
+  else { if (voHeld >= 0 && voHeld === voSlot && vo.paused && !vo.ended && slotAt(scrollY / UNIT + 0.001) === voSlot && !score.muted) vo.play().catch(() => {}); voHeld = -1; }
+}
 function setAuto(on) {
-  auto = on; autoY = scrollY; flying = null;
+  auto = on; autoY = scrollY; flying = null; if (on) { playAt = performance.now(); wheelSum = 0; }
   $('#hint').classList.add('gone');
   $('#play').classList.toggle('on', on);
   $('#play').setAttribute('aria-label', on ? 'Pause' : 'Play'); $('#play').dataset.l = on ? 'Pause' : 'Play';
@@ -491,7 +514,7 @@ function voFadeIn(clip) {
 }
 const voRate = () => Math.max(1, SPEEDS[speedIdx]);
 // the next few voice lines are fetched before they are needed, so no line waits for the connection
-const voSrc = sl => 'audio/vo/' + (sl.line.s === 'N' ? 'N' : 'L') + '/' + sl.sec + '-' + sl.li + '.mp3?v=40';
+const voSrc = sl => 'audio/vo/' + (sl.line.s === 'N' ? 'N' : 'L') + '/' + sl.sec + '-' + sl.li + '.mp3?v=41';
 const voAhead = new Map();  // address -> blob address, or null while it is on its way
 function voPrefetch(k, n = 5) {
   if (voMode === 'off' || !PLAIN_VOICE) return;
@@ -1135,11 +1158,11 @@ $('#begin').onclick = async () => {
 };
 $('#snd').onclick = () => { score.setMuted(!score.muted); $('#snd').classList.toggle('off', score.muted); if (score.muted) { vo.pause(); voSlot = -1; } };
 $('#rewind').onclick = () => { setAuto(false); flyTo(0); };
-$('#play').onclick = () => setAuto(!auto);
+$('#play').onclick = playPause;
 // if a browser held the sound back, any later click or key unlocks it
 ['pointerdown', 'keydown', 'touchend'].forEach(ev => addEventListener(ev, () => score.unlock(), { passive: true }));
 // leaving the tab pauses music and flight together
-document.addEventListener('visibilitychange', () => { const hidden = document.visibilityState === 'hidden'; score.sleep(hidden); if (hidden) vo.pause(); else if (voSlot >= 0 && !vo.ended) vo.play().catch(() => {}); if (!hidden) last = performance.now(); });
+document.addEventListener('visibilitychange', () => { const hidden = document.visibilityState === 'hidden'; score.sleep(hidden); if (hidden) vo.pause(); else if (voSlot >= 0 && !vo.ended && voHeld < 0) vo.play().catch(() => {}); if (!hidden) last = performance.now(); });
 $('#back').onclick = () => step(-1);
 $('#fwd').onclick = () => step(1);
 setSpeed(speedIdx, true);

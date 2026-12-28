@@ -217,18 +217,19 @@ export class Score {
     this.fbuf = new Uint8Array(this.an.frequencyBinCount); this.avgB = 0; this.avgT = 0;
     this.cues = {};
     for (const [k, f] of Object.entries(CUE_FILES)) {
-      const el = new Audio('audio/' + f.replace('c-', 'm-') + '.mp3?v=39');
-      el.preload = 'auto'; el.loop = false; el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false;
+      const el = new Audio('audio/' + f.replace('c-', 'm-') + '.mp3?v=40');
+      el.preload = k === CUE_OF[0] ? 'auto' : 'metadata'; el.loop = false; el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false;
       el.crossOrigin = 'anonymous';
       let g;
       if (PLAIN) g = new PlainGain(el, BAKED[k] * CUE_GAIN[k]);
       else { const src = ctx.createMediaElementSource(el); g = ctx.createGain(); g.gain.value = 0; src.connect(g); g.connect(this.music); }
       this.cues[k] = { el, g, on: false, quietSince: 0 };
       // unlock each player inside the click (phones need this)
-      el.muted = true; el.play().then(() => { el.muted = false; if (this.cue !== k || !this.running || this.muted) el.pause(); }).catch(() => { el.muted = false; });
+      // (only where needed: it makes every piece download at once, and the voices then wait for the connection)
+      if (!PLAIN_VOICE) el.muted = true, el.play().then(() => { el.muted = false; if (this.cue !== k || !this.running || this.muted) el.pause(); }).catch(() => { el.muted = false; });
     }
     this.cue = null;
-    fetch('audio/hits.mp3?v=39').then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => { this.buf.hits = buf; this.buf.hitsR = reversed(ctx, buf); }).catch(() => {});
+    fetch('audio/hits.mp3?v=40').then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => { this.buf.hits = buf; this.buf.hitsR = reversed(ctx, buf); }).catch(() => {});
 
     try { await this.renderOneShots(); } catch (e) { console.warn('effects unavailable', e); } // the music and the voices go on without them
     this.out.gain.setTargetAtTime(this.muted ? 0 : 0.9 * LOUD, ctx.currentTime, 0.8);
@@ -630,7 +631,9 @@ export class Score {
     this.play('boom', { gain: 1, verb: 0.8 });
     this.play('click', { rate: 0.5, gain: 1.1, verb: 1 });
     this.running = true; this.mood = 0;
-    setTimeout(() => this.phrase('section', CUE_OF[0]), 2500);
+    // a slow computer may still be preparing its sounds: the opening music waits for them instead of being skipped
+    const open = n => { if (this.ready) { if (this.mood <= 0 && !this.cue) this.phrase('section', CUE_OF[0]); } else if (n > 0) setTimeout(() => open(n - 1), 250); };
+    setTimeout(() => open(60), 2500);
   }
 
   setMuted(m) {
@@ -654,6 +657,7 @@ export class Score {
       if (st.mood !== this.mood) {
         const forward = st.mood > this.mood, step = st.mood - this.mood;
         this.mood = st.mood;
+        for (const m of [st.mood, st.mood + 1]) { const n = this.cues[CUE_OF[m]]; if (n) n.el.preload = 'auto'; } // this chapter's music and the next
         if (this.cue === 'finale' && st.mood < 15) this.phraseEnd = clk; // left the finale
         if (forward && step === 1) { setTimeout(() => this.hit(0.5), 200); setTimeout(() => this.phrase('section'), 900); }
       }
@@ -668,7 +672,7 @@ export class Score {
       for (const [k, c] of Object.entries(this.cues)) {
         const on = k === this.cue && live;
         const target = on ? CUE_GAIN[k] * (PLAIN ? 1 : 1 / (0.9 * BAKED[k] * CUE_GAIN[k])) * (rev ? 0.45 : 1) * (st.freeze ? 0.5 : 1) * (st.credits && k === 'finale' ? 0.55 : 1) : 0;
-        c.g.gain.setTargetAtTime(target, now, on ? 0.6 : 1.1);
+        c.g.gain.setTargetAtTime(target, now, on ? 0.6 : 2); // a slow way out, as the hall rang on before
         if (PLAIN) c.g.glide(dt, this.duckNow * (this.vOn ? 0.7 : 1));
         if (on) {
           if (Math.abs(c.el.playbackRate - rate) > 0.02) c.el.playbackRate = c.el.playbackRate + (rate - c.el.playbackRate) * 0.5;

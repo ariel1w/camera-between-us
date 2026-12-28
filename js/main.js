@@ -3,11 +3,11 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { SECTIONS } from './content.js?v=39';
-import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix, romanWide, infrared } from './scenes.js?v=39';
-import { Score, PLAIN, PLAIN_VOICE } from './audio.js?v=39';
-import { Presence } from './presences.js?v=39';
-import { VO_GAIN } from './vogain.js?v=39';
+import { SECTIONS } from './content.js?v=40';
+import { initScenes, O, SKY_LABELS, skyAnchor, sst, fract, mix, romanWide, infrared } from './scenes.js?v=40';
+import { Score, PLAIN, PLAIN_VOICE } from './audio.js?v=40';
+import { Presence } from './presences.js?v=40';
+import { VO_GAIN } from './vogain.js?v=40';
 
 const $ = s => document.querySelector(s);
 const MOBILE = matchMedia('(pointer: coarse)').matches || innerWidth < 600;
@@ -173,7 +173,7 @@ const SKY_LEVEL = [0.55, 0.5, 0.55, 0.55, 0.5, 0.75, 0.65, 0.5, 0.45, 0.5, 0.55,
 const skyLoader = new THREE.TextureLoader();
 const skies = SKY_FILES.map((name, k) => {
   const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
-  skyLoader.load('img/bg-' + name + '.jpg?v=39', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
+  skyLoader.load('img/bg-' + name + '.jpg?v=40', tex => { tex.colorSpace = THREE.SRGBColorSpace; mat.map = tex; mat.needsUpdate = true; });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(680, 383), mat);
   mesh.position.z = -175; mesh.renderOrder = -10; mesh.visible = false; mesh.frustumCulled = false;
   scene.add(mesh);
@@ -490,7 +490,25 @@ function voFadeIn(clip) {
   voGain.gain.cancelScheduledValues(now); voGain.gain.setValueAtTime(0, now); voGain.gain.linearRampToValueAtTime(VO_LEVEL * Math.pow(10, (VO_GAIN[clip] || 0) / 20), now + 0.35);
 }
 const voRate = () => Math.max(1, SPEEDS[speedIdx]);
+// the next few voice lines are fetched before they are needed, so no line waits for the connection
+const voSrc = sl => 'audio/vo/' + (sl.line.s === 'N' ? 'N' : 'L') + '/' + sl.sec + '-' + sl.li + '.mp3?v=40';
+const voAhead = new Map();  // address -> blob address, or null while it is on its way
+function voPrefetch(k, n = 5) {
+  if (voMode === 'off' || !PLAIN_VOICE) return;
+  for (let i = k; i < slots.length && n > 0; i++) {
+    const sl = slots[i];
+    if (sl.kind !== 'line' || (sl.line.s !== 'N' && sl.line.s !== 'L')) continue;
+    n--;
+    const u = voSrc(sl);
+    if (voAhead.has(u)) continue;
+    voAhead.set(u, null);
+    fetch(u).then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => voAhead.set(u, URL.createObjectURL(b))).catch(() => voAhead.delete(u));
+  }
+  // let go of lines long gone (never the one now playing)
+  for (const [u, b] of voAhead) { if (voAhead.size <= 16) break; if (b && b !== vo.src) { URL.revokeObjectURL(b); voAhead.delete(u); } }
+}
 function voLine(k) {
+  voPrefetch(k);
   clearTimeout(voT); clearTimeout(voSoonT); vo.pause(); voSlot = -1;
   const sl = slots[k];
   if (voMode === 'off' || score.muted || !sl || sl.kind !== 'line' || (sl.line.s !== 'N' && sl.line.s !== 'L')) return;
@@ -502,7 +520,7 @@ function voLine(k) {
   // the mix makes room a quarter second before the first word
   voSoonT = setTimeout(() => score.voiceSoon(), Math.max(0, wait - 250));
   voT = setTimeout(() => {
-    voSlot = k; vo.src = 'audio/vo/' + dir + '/' + sl.sec + '-' + sl.li + '.mp3?v=39';
+    voSlot = k; vo.src = voAhead.get(voSrc(sl)) || voSrc(sl);
     vo.playbackRate = voRate();
     voFadeIn(dir + '/' + sl.sec + '-' + sl.li);
     // the first line is carried by the music that led into it; later lines ask it to step back a little
@@ -1112,7 +1130,7 @@ if (MOBILE) {
 $('#begin').onclick = async () => {
   if ($('#begin').dataset.used) return; $('#begin').dataset.used = '1'; $('#begin').disabled = true;
   $('#gate').classList.add('gone');
-  introT = 0;
+  introT = 0; voPrefetch(0, 3);
   score.init().then(() => { if (introT < 2.2) score.windup(2.6 - introT); }).catch(e => console.warn('audio unavailable', e));
 };
 $('#snd').onclick = () => { score.setMuted(!score.muted); $('#snd').classList.toggle('off', score.muted); if (score.muted) { vo.pause(); voSlot = -1; } };

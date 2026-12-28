@@ -101,6 +101,24 @@ function noiseBuf(ctx, secs) {
 // while a line is spoken (calibrated by tools/mix_sweep.mjs), and the score is held RIDE_MARGIN dB under it
 const VOICE_REF = -21, RIDE_MARGIN = 15;
 
+// PHONES. On Android the voices and the music play as plain audio, the way any other site plays sound, with the hall and
+// the echoes baked into the music files (tools/bake_space.mjs), and only the small effects use the live audio engine, in a
+// light form: the full live mix can be more than a phone's audio engine manages, and then everything went silent.
+// Everything is also louder there, for a phone's small speaker. (?plain in the address tries it on a computer.)
+// iPhones keep the live engine, since they do not let a page set the volume of plain audio.
+export const PLAIN = /Android/i.test(navigator.userAgent) || /[?&]plain\b/.test(location.search);
+const LOUD = PLAIN ? 1.7 : 1;
+const BAKED = {"cosmic":3.988,"deep":3.948,"soar":4.122,"celesta":6.192,"pianoB":3.075,"space":3.631,"strings":3.264,"finale":3.049};
+// stands in for a gain node on a plain audio element: glides its volume toward a target
+class PlainGain {
+  constructor(el, k) { this.el = el; this.k = k; this.v = 0; this.to = 0; this.tc = 0.6; this.gain = this; el.volume = 0; }
+  cancelScheduledValues() {}
+  setValueAtTime(x) { this.v = this.to = x; this.apply(1); }
+  setTargetAtTime(x, at, tc) { this.to = x; this.tc = tc; }
+  glide(dt, duck) { this.v += (this.to - this.v) * (1 - Math.exp(-dt / this.tc)); this.apply(duck); }
+  apply(duck) { this.el.volume = Math.max(0, Math.min(1, this.v * duck * LOUD / this.k)); }
+}
+
 export class Score {
   constructor() {
     this.buf = {};
@@ -110,11 +128,16 @@ export class Score {
     this.tape = 1; this.tempo = 1; this.nextNote = 0; this.step = 99; this.stepsInChord = 8; this.pattern = [0];
   }
 
+  // the clock the music's phrases run on: on phones it must not depend on the live engine
+  clock() { return PLAIN ? performance.now() / 1000 : this.ctx ? this.ctx.currentTime : 0; }
+
   init() { return this._init || (this._init = this._doInit()); }
 
   async _doInit() {
-    const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === 'suspended') ctx.resume();
+    const ctx = this.ctx = new (window.AudioContext || window.webkitAudioContext)(PLAIN ? { latencyHint: 'playback' } : undefined);
+    // an iPhone on silent mutes a page's live audio unless the page says it is there to be listened to
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
 
     this.out = ctx.createGain(); this.out.gain.value = 0;
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = 0.03; comp.release.value = 0.5;
@@ -140,7 +163,7 @@ export class Score {
     this.vIn = ctx.createGain(); this.vIn.connect(ctx.destination); this.vMeter = meter(this.vIn);
     this.ride = 0;
     this.bus = ctx.createGain(); this.bus.gain.value = 0.42; this.bus.connect(this.mfilt);
-    this.verb = ctx.createConvolver(); this.verb.buffer = makeIR(ctx);
+    this.verb = ctx.createConvolver(); this.verb.buffer = PLAIN ? makeIR(ctx, 1.6, 2.6) : makeIR(ctx);
     this.verbIn = ctx.createGain(); this.verbIn.gain.value = 1; this.verbIn.connect(this.verb);
     const vOut = ctx.createGain(); vOut.gain.value = 0.26; this.verb.connect(vOut); vOut.connect(this.mfilt);
 
@@ -186,7 +209,7 @@ export class Score {
     this.music.connect(this.toneLo); this.toneLo.connect(this.toneHi); this.toneHi.connect(this.bus);
     const mv = ctx.createGain(); mv.gain.value = 0.18; this.music.connect(mv); mv.connect(this.verbIn);
     // SPACE: the recorded music floats in a huge dark hall, with echoes drifting left and right
-    this.cosmos = ctx.createConvolver(); this.cosmos.buffer = makeIR(ctx, 9, 2.2);
+    this.cosmos = ctx.createConvolver(); if (!PLAIN) this.cosmos.buffer = makeIR(ctx, 9, 2.2);
     const pre = ctx.createDelay(1); pre.delayTime.value = 0.09;
     const cHi = ctx.createBiquadFilter(); cHi.type = 'highpass'; cHi.frequency.value = 280;
     this.spaceSend = ctx.createGain(); this.spaceSend.gain.value = 0.35;
@@ -205,20 +228,21 @@ export class Score {
     this.fbuf = new Uint8Array(this.an.frequencyBinCount); this.avgB = 0; this.avgT = 0;
     this.cues = {};
     for (const [k, f] of Object.entries(CUE_FILES)) {
-      const el = new Audio('audio/' + f + '.mp3?v=37');
+      const el = new Audio('audio/' + (PLAIN ? f.replace('c-', 'm-') : f) + '.mp3?v=38');
       el.preload = 'auto'; el.loop = false; el.preservesPitch = false; el.mozPreservesPitch = false; el.webkitPreservesPitch = false;
       el.crossOrigin = 'anonymous';
-      const src = ctx.createMediaElementSource(el), g = ctx.createGain(); g.gain.value = 0;
-      src.connect(g); g.connect(this.music);
+      let g;
+      if (PLAIN) g = new PlainGain(el, BAKED[k] * CUE_GAIN[k]);
+      else { const src = ctx.createMediaElementSource(el); g = ctx.createGain(); g.gain.value = 0; src.connect(g); g.connect(this.music); }
       this.cues[k] = { el, g, on: false, quietSince: 0 };
       // unlock each player inside the click (phones need this)
       el.muted = true; el.play().then(() => { el.muted = false; if (this.cue !== k || !this.running || this.muted) el.pause(); }).catch(() => { el.muted = false; });
     }
     this.cue = null;
-    fetch('audio/hits.mp3?v=37').then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => { this.buf.hits = buf; this.buf.hitsR = reversed(ctx, buf); }).catch(() => {});
+    fetch('audio/hits.mp3?v=38').then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => { this.buf.hits = buf; this.buf.hitsR = reversed(ctx, buf); }).catch(() => {});
 
-    await this.renderOneShots();
-    this.out.gain.setTargetAtTime(this.muted ? 0 : 0.9, ctx.currentTime, 0.8);
+    try { await this.renderOneShots(); } catch (e) { console.warn('effects unavailable', e); } // the music and the voices go on without them
+    this.out.gain.setTargetAtTime(this.muted ? 0 : 0.9 * LOUD, ctx.currentTime, 0.8);
     this.ready = true;
   }
 
@@ -368,7 +392,7 @@ export class Score {
     s.connect(g);
     let node = g;
     if (pos) {
-      const p = ctx.createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 2; p.rolloffFactor = 0.8;
+      const p = ctx.createPanner(); p.panningModel = PLAIN ? 'equalpower' : 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 2; p.rolloffFactor = 0.8;
       p.positionX.value = pos[0]; p.positionY.value = pos[1]; p.positionZ.value = pos[2];
       g.connect(p); node = p;
     }
@@ -466,7 +490,7 @@ export class Score {
   // 'hero' (a great line), 'finale' (the last piece, plays to the end)
   phrase(kind, key) {
     if (!this.ready || !this.running || !this.cues || this.muted) return;
-    const now = this.ctx.currentTime, playing = this.cue && now < this.phraseEnd;
+    const now = this.clock(), playing = this.cue && now < this.phraseEnd;
     if (kind === 'finale') key = 'finale';
     else if (this.cue === 'finale' && playing) return;
     key = key || CUE_OF[Math.max(0, this.mood)] || 'cosmic';
@@ -493,17 +517,17 @@ export class Score {
 
   tryPlay(c) {
     if (!c || c.pending || this.muted || c.el.ended) return;
-    const now = this.ctx ? this.ctx.currentTime : 0;
+    const now = this.clock();
     if (c.blocked || now < (c.retryAt || 0)) return;
     c.pending = true;
     c.el.play().then(() => { c.pending = false; c.blocked = false; })
-      .catch(e => { c.pending = false; if (e && e.name === 'NotAllowedError') c.blocked = true; else c.retryAt = (this.ctx ? this.ctx.currentTime : 0) + 3; });
+      .catch(e => { c.pending = false; if (e && e.name === 'NotAllowedError') c.blocked = true; else c.retryAt = this.clock() + 3; });
   }
 
   // called inside any tap or key: phones only allow playback from a gesture
   unlock() {
     if (!this.ctx) return;
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     const c = this.cues && this.cues[this.cue];
     if (c && c.el.paused && !c.el.ended && !this.muted) { c.blocked = false; c.pending = true; c.el.play().then(() => { c.pending = false; }).catch(() => { c.pending = false; c.blocked = true; }); }
   }
@@ -520,7 +544,7 @@ export class Score {
   // voice over on: water instead of air, since the air's hiss under a voice sounds like a noisy recording
   voiceBed(on) { this.vAmb = on; }
   // the voice is about to speak, is speaking, or has stopped (the mix keeps its place for 0.6 s after, so it breathes between lines, not between words)
-  voiceSoon() { if (this.ctx) this.vUntil = Math.max(this.vUntil || 0, this.ctx.currentTime + 0.6); }
+  voiceSoon() { if (this.ctx) this.vUntil = Math.max(this.vUntil || 0, this.clock() + 0.6); }
   voiceSpeaking(on) { this.vSpeak = on; if (!on) this.voiceSoon(); }
 
   // short term level of a meter, in dB
@@ -536,7 +560,7 @@ export class Score {
   // the rider: while a voice speaks (and half a second after), the score may not come closer than RIDE_MARGIN dB to it
   rideUnder(dt) {
     const now = this.ctx.currentTime, bg = this.level(this.bgMeter, dt, 0.4), v = this.level(this.vMeter, dt, 0.6);
-    const on = this.vSpeak || now < (this.vUntil || 0);
+    const on = this.vSpeak || this.clock() < (this.vUntil || 0);
     if (on !== this.vOn) {  // the dialogue mix: the pocket opens and the ambience steps back about 8 dB, then both return gently
       this.vOn = on;
       this.pocket[0].gain.setTargetAtTime(on ? -6 : 0, now, on ? 0.12 : 0.9);
@@ -560,6 +584,7 @@ export class Score {
   }
 
   duck(level, secs, ease = 0.08) {  // ease: how gently the music steps back (time constant, seconds)
+    if (PLAIN) { this.duckTo = level * (this.cue === 'finale' ? 0.7 : 1); this.duckTc = ease; this.duckEnd = this.clock() + secs; }
     const now = this.ctx.currentTime;
     this.music.gain.cancelScheduledValues(now);
     // the finale is the one piece that plays on under the dialogue, so it gives way further
@@ -622,14 +647,14 @@ export class Score {
   setMuted(m) {
     this.muted = m;
     if (this.cues) for (const c of Object.values(this.cues)) { if (m) c.el.pause(); }
-    if (this.ready) this.out.gain.setTargetAtTime(m ? 0 : 0.9, this.ctx.currentTime, 0.2);
+    if (this.ready) this.out.gain.setTargetAtTime(m ? 0 : 0.9 * LOUD, this.ctx.currentTime, 0.2);
   }
 
   update(dt, st) {
     if (!this.ready) return;
-    const ctx = this.ctx, now = ctx.currentTime;
+    const ctx = this.ctx, now = ctx.currentTime, clk = this.clock();
     // music keeps time on the audio clock, not the animation frame rate
-    const adt = this.lastNow ? Math.min(0.5, Math.max(0, now - this.lastNow)) : dt; this.lastNow = now;
+    const adt = this.lastNow ? Math.min(0.5, Math.max(0, clk - this.lastNow)) : dt; this.lastNow = clk;
     dt = adt; this.t += dt;
     const v = st.vel, av = Math.min(Math.abs(v), 40), rev = v < -0.25;
     this.boost *= Math.exp(-dt * 0.25);
@@ -640,11 +665,13 @@ export class Score {
       if (st.mood !== this.mood) {
         const forward = st.mood > this.mood, step = st.mood - this.mood;
         this.mood = st.mood;
-        if (this.cue === 'finale' && st.mood < 15) this.phraseEnd = now; // left the finale
+        if (this.cue === 'finale' && st.mood < 15) this.phraseEnd = clk; // left the finale
         if (forward && step === 1) { setTimeout(() => this.hit(0.5), 200); setTimeout(() => this.phrase('section'), 900); }
       }
-      const live = this.cue && now < this.phraseEnd;
-      if (this.cue && !live && this.wasLive) this.quietUntil = now + 30;
+      // on phones the step back under a voice is done here, on the elements' own volume
+      const dTo = clk < (this.duckEnd || 0) ? this.duckTo : 1; this.duckNow = (this.duckNow ?? 1) + (dTo - (this.duckNow ?? 1)) * (1 - Math.exp(-dt / (dTo < 1 ? this.duckTc : 0.8)));
+      const live = this.cue && clk < this.phraseEnd;
+      if (this.cue && !live && this.wasLive) this.quietUntil = clk + 30;
       this.wasLive = live;
       const rev = v < -0.6;
       let rate = rev ? 0.72 : 1 + Math.max(-0.2, Math.min(0.5, v * 0.025));
@@ -653,13 +680,14 @@ export class Score {
         const on = k === this.cue && live;
         const target = on ? CUE_GAIN[k] * (rev ? 0.45 : 1) * (st.freeze ? 0.5 : 1) * (st.credits && k === 'finale' ? 0.55 : 1) : 0;
         c.g.gain.setTargetAtTime(target, now, on ? 0.6 : 1.1);
+        if (PLAIN) c.g.glide(dt, this.duckNow * (this.vOn ? 0.7 : 1));
         if (on) {
           if (Math.abs(c.el.playbackRate - rate) > 0.02) c.el.playbackRate = c.el.playbackRate + (rate - c.el.playbackRate) * 0.5;
           c.quietSince = 0;
           if (c.el.paused) this.tryPlay(c);
         } else if (!c.el.paused) {
-          c.quietSince = c.quietSince || now;
-          if (now - c.quietSince > 9) c.el.pause();
+          c.quietSince = c.quietSince || clk;
+          if (clk - c.quietSince > 9) c.el.pause();
         }
       }
       // Neil warm and close, Lumen glassy and high (only shapes the music while it plays)
@@ -689,7 +717,7 @@ export class Score {
     this.gustT -= dt;
     if (this.gustT <= 0) { this.gustT = 3 + Math.random() * 7; this.gustTo = Math.random() < 0.35 ? 0.6 + Math.random() * 0.4 : Math.random() * 0.3; }
     this.gust += ((this.gustTo || 0) - this.gust) * Math.min(1, dt * 0.35);
-    const musicOn = this.cue && now < this.phraseEnd, airK = (musicOn ? 0.55 : 1) * (st.credits ? 0.3 : 1) * (st.air == null ? 1 : st.air) * (this.vAmb ? 0 : 1);
+    const musicOn = this.cue && clk < this.phraseEnd, airK = (musicOn ? 0.55 : 1) * (st.credits ? 0.3 : 1) * (st.air == null ? 1 : st.air) * (this.vAmb ? 0 : 1);
     set(B.air, (0.006 + this.gust * 0.016) * airK, 0.6); set(B.airHi, (0.0012 + this.gust * 0.0035) * airK, 0.6); // a whisper under everything
     B.air.fl.frequency.setTargetAtTime(420 + this.gust * 700 + av * 25, now, 0.8);
     // the water: swells about every 6.5 s, some stronger than others, and over a minute and a half it comes in
